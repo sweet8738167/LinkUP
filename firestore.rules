@@ -1,0 +1,98 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- User Profiles ---
+    match /users/{userId} {
+      function isValidUser(data) {
+        return data.keys().hasAll(['id', 'name', 'username', 'email']) &&
+               data.id == request.auth.uid &&
+               data.name is string && data.name.size() <= 50 &&
+               data.username is string && data.username.size() <= 30 &&
+               data.email == request.auth.token.email;
+      }
+
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isOwner(userId) && isValidUser(incoming());
+      allow update: if isSignedIn() && isOwner(userId) && isValidUser(incoming()) && (
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'username', 'bio', 'avatarUrl', 'bannerUrl', 'skills', 'interests', 'mood', 'status', 'updatedAt'])
+      );
+    }
+
+    // --- Posts ---
+    match /posts/{postId} {
+      function isValidPost(data) {
+        return data.keys().hasAll(['id', 'authorId', 'imageUrl', 'createdAt']) &&
+               data.authorId == request.auth.uid &&
+               data.imageUrl is string && data.imageUrl.size() <= 1000;
+      }
+
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidPost(incoming());
+      allow update: if isSignedIn() && (
+        (isOwner(existing().authorId) && incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'imageUrl'])) ||
+        (incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'commentsCount']))
+      );
+      allow delete: if isSignedIn() && isOwner(existing().authorId);
+    }
+
+    // --- Chat Requests ---
+    match /chatRequests/{requestId} {
+      function isValidRequest(data) {
+        return data.keys().hasAll(['id', 'senderId', 'receiverId', 'status', 'createdAt']) &&
+               data.senderId == request.auth.uid;
+      }
+
+      allow read: if isSignedIn() && (isOwner(resource.data.senderId) || isOwner(resource.data.receiverId));
+      allow create: if isSignedIn() && isValidRequest(incoming());
+      allow update: if isSignedIn() && (
+        (isOwner(existing().receiverId) && incoming().diff(existing()).affectedKeys().hasOnly(['status'])) ||
+        (isOwner(existing().senderId) && incoming().diff(existing()).affectedKeys().hasOnly(['status']) && incoming().status == 'refused')
+      );
+    }
+
+    // --- Chats and Messages ---
+    match /chats/{chatId} {
+      allow read: if isSignedIn(); // Add gate if chat doc exists with participant list
+      
+      match /messages/{messageId} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn() && incoming().senderId == request.auth.uid;
+        allow update: if isSignedIn() && isOwner(existing().senderId) && incoming().diff(existing()).affectedKeys().hasOnly(['seen']);
+      }
+    }
+
+    // --- Notifications ---
+    match /notifications/{notificationId} {
+      allow read: if isSignedIn() && isOwner(resource.data.userId);
+      allow create: if isSignedIn();
+      allow update: if isSignedIn() && isOwner(existing().userId) && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+    }
+  }
+}

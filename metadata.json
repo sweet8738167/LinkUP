@@ -1,0 +1,12 @@
+{
+  "name": "LinkUp",
+  "description": "A premium, futuristic social platform for real connections, featuring real-time image feed, secure chat gateway, and social matching.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "Firebase Authentication",
+    "Cloud Firestore",
+    "Firebase Storage"
+  ]
+}
